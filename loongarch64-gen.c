@@ -1231,21 +1231,53 @@ ST_FUNC void gen_cvt_ftof(int t)
 
 ST_FUNC void ggoto(void)
 {
-	tcc_error("%s: todo", __func__);
+    gv(RC_INT);
+    o(0x4c000000 | LA_ZERO | (ireg(vtop->r) << 5)); /* jirl zero,r,0 */
+    vtop--;
 }
 
 ST_FUNC void gen_vla_sp_save(int addr)
 {
-	tcc_error("%s: todo", __func__);
+    int base = LA_FP;
+    base = la_addr_reg(base, &addr);
+    la_ldst(0x29c00000, LA_SP, base, addr);
 }
 
 ST_FUNC void gen_vla_sp_restore(int addr)
 {
-	tcc_error("%s: todo", __func__);
+    int base = LA_FP;
+    base = la_addr_reg(base, &addr);
+    la_ldst(0x28c00000, LA_SP, base, addr);
 }
 
 ST_FUNC void gen_vla_alloc(CType *type, int align)
 {
-	tcc_error("%s: todo", __func__);
+    int r;
+#if defined(CONFIG_TCC_BCHECK)
+    if (tcc_state->do_bounds_check)
+        vpushv(vtop);
+#endif
+    r = ireg(gv(RC_INT));
+#if defined(CONFIG_TCC_BCHECK)
+    la_i12(0x02c00000, r, r, tcc_state->do_bounds_check ? 16 : 15);
+#else
+    la_i12(0x02c00000, r, r, 15);
+#endif
+    la_u6(0x00450000, r, r, 4); /* srli.d r,r,4 */
+    la_u6(0x00410000, r, r, 4); /* slli.d r,r,4 */
+    la_rrr(0x00118000, LA_SP, LA_SP, r); /* sub.d sp,sp,r */
+    vpop();
+#if defined(CONFIG_TCC_BCHECK)
+    if (tcc_state->do_bounds_check) {
+        vpushi(0);
+        vtop->r = TREG_R(0);
+        la_mov(ireg(TREG_R(0)), LA_SP);
+        vswap();
+        vpush_helper_func(TOK___bound_new_region);
+        vrott(3);
+        gfunc_call(2);
+        func_bound_add_epilog = 1;
+    }
+#endif
 }
 #endif
