@@ -1,6 +1,6 @@
 #include <stdarg.h>
 
-int printf(const char *, ...);
+int puts(const char *);
 
 static long sum_ints(int n, ...)
 {
@@ -42,9 +42,12 @@ static double mixed(int n, ...)
 
 int main(void)
 {
-    printf("ints=%ld\n", sum_ints(10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
-    printf("doubles=%.1f\n", sum_doubles(9, 1.0, 2.0, 3.0, 4.0, 5.0,
-                                         6.0, 7.0, 8.0, 9.0));
-    printf("mixed=%.1f\n", mixed(5, 1, 2.5, 3, 4.5));
+    if (sum_ints(10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10) != 55)
+        return 1;
+    if (sum_doubles(9, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0) != 45.0)
+        return 2;
+    if (mixed(5, 1, 2.5, 3, 4.5) != 16.0)
+        return 3;
+    puts("stage3 ok");
     return 0;
 }

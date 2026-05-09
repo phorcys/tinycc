@@ -36,7 +36,12 @@
 #include <assert.h>
 
 ST_DATA const char * const target_machine_defs =
-    "__loongarch64\0";
+    "__loongarch64\0"
+    "__loongarch64__\0"
+    "__loongarch_grlen 64\0"
+    "__loongarch_frlen 64\0"
+    "__loongarch_hard_float 1\0"
+    "__loongarch_double_float 1\0";
 
 ST_DATA const int reg_classes[NB_REGS] = {
   RC_INT | RC_R(0),
@@ -529,6 +534,7 @@ ST_FUNC void gfunc_call(int nb_args)
     for (i = 0; i < nb_args; i++) {
         SValue *sv = &vtop[1 + i - nb_args];
         int bt = sv->type.t & VT_BTYPE;
+        int variadic_arg = !sa;
         size = type_size(&sv->type, &align);
         if (bt == VT_LDOUBLE)
             tcc_error("loongarch64: long double call arguments not implemented");
@@ -574,7 +580,7 @@ ST_FUNC void gfunc_call(int nb_args)
                     }
                 }
             }
-        } else if (is_float(sv->type.t)) {
+        } else if (is_float(sv->type.t) && !variadic_arg) {
             ainfo[i].n = 1;
             ainfo[i].slot[0].vt = sv->type.t;
             ainfo[i].slot[0].size = size;
@@ -691,18 +697,32 @@ ST_FUNC void gfunc_call(int nb_args)
     tcc_free(ainfo);
 }
 
-static int func_sub_sp_offset;
+static int func_sub_sp_offset, func_va_list_ofs, num_va_regs;
 
 ST_FUNC void gfunc_prolog(Sym *func_sym)
 {
     CType *func_type = &func_sym->type;
     Sym *sym = func_type->ref;
     int ai = 0, af = 0, stack_off = 0;
-    int align, size;
+    int align, size, va_save_area = 0;
 
-    loc = -16;
+    loc = func_var ? -80 : -16;
     func_sub_sp_offset = ind;
     ind += 4 * 4;
+    num_va_regs = 0;
+
+    if (func_var) {
+        CType slot_type;
+        int i;
+        slot_type.t = VT_LLONG;
+        slot_type.ref = NULL;
+        va_save_area = -64;
+        for (i = 0; i < 8; ++i) {
+            vset(&slot_type, VT_LOCAL | VT_LVAL, va_save_area + i * 8);
+            store(TREG_R(i), vtop);
+            vtop--;
+        }
+    }
 
     size = type_size(&func_vt, &align);
     if ((func_vt.t & VT_BTYPE) == VT_STRUCT && size > 16) {
@@ -803,6 +823,9 @@ ST_FUNC void gfunc_prolog(Sym *func_sym)
             }
         }
     }
+    func_va_list_ofs = stack_off;
+    if (func_var)
+        func_va_list_ofs = va_save_area + ai * 8;
 }
 
 ST_FUNC int gfunc_sret(CType *vt, int variadic, CType *ret, int *align,
@@ -872,14 +895,16 @@ ST_FUNC void gfunc_return(CType *func_type)
 
 ST_FUNC void gfunc_epilog(void)
 {
-    int saved_ind, frame = (-loc + 15) & -16;
+    int saved_ind, frame;
     int base, off;
-    if (frame < 16)
-        frame = 16;
-    off = frame - 8;
+
+    frame = (-(loc - (func_var ? 16 : 0)) + 15) & -16;
+    if (frame < (func_var ? 80 : 16))
+        frame = func_var ? 80 : 16;
+    off = func_var ? 8 : frame - 8;
     base = la_addr_reg(LA_SP, &off);
     la_ldst(0x28c00000, LA_RA, base, off);
-    off = frame - 16;
+    off = func_var ? 0 : frame - 16;
     base = la_addr_reg(LA_SP, &off);
     la_ldst(0x28c00000, LA_FP, base, off);
     la_addi_large(LA_SP, LA_SP, frame);
@@ -888,10 +913,10 @@ ST_FUNC void gfunc_epilog(void)
     saved_ind = ind;
     ind = func_sub_sp_offset;
     la_addi_large(LA_SP, LA_SP, -frame);
-    off = frame - 8;
+    off = func_var ? 8 : frame - 8;
     base = la_addr_reg(LA_SP, &off);
     la_ldst(0x29c00000, LA_RA, base, off);
-    off = frame - 16;
+    off = func_var ? 0 : frame - 16;
     base = la_addr_reg(LA_SP, &off);
     la_ldst(0x29c00000, LA_FP, base, off);
     la_addi_large(LA_FP, LA_SP, frame);
@@ -1051,7 +1076,8 @@ ST_FUNC void gen_cvt_sxtw(void)
 
 ST_FUNC void gen_va_start(void)
 {
-    tcc_error("%s: todo", __func__);
+    vtop--;
+    vset(&char_pointer_type, VT_LOCAL, func_va_list_ofs);
 }
 
 ST_FUNC void gen_va_arg(CType *t)
