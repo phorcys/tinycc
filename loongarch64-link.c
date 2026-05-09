@@ -46,6 +46,7 @@ ST_FUNC int gotplt_entry_type(int reloc_type)
 	switch (reloc_type) {
 	case R_LARCH_32:
 	case R_LARCH_64:
+	case R_LARCH_RELATIVE:
 	case R_LARCH_ADD8:
 	case R_LARCH_ADD16:
 	case R_LARCH_ADD32:
@@ -57,6 +58,8 @@ ST_FUNC int gotplt_entry_type(int reloc_type)
 	case R_LARCH_32_PCREL:
 	case R_LARCH_RELAX:
 	case R_LARCH_ALIGN:
+	case R_LARCH_JUMP_SLOT:
+	case R_LARCH_COPY:
 	case R_LARCH_ADD6:
 	case R_LARCH_SUB6:
 		return NO_GOTPLT_ENTRY;
@@ -194,6 +197,12 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 	case R_LARCH_64:
 		write64le(ptr, val);
 		return;
+	case R_LARCH_RELATIVE:
+		write64le(ptr, val - rel->r_addend);
+		return;
+	case R_LARCH_JUMP_SLOT:
+		write64le(ptr, val - rel->r_addend);
+		return;
 	case R_LARCH_COPY:
 		// TODO: implement me
 		return;
@@ -230,7 +239,7 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 		off64 = val - addr;
 		// TODO: check overflow and alignment
 		write32le(ptr, read32le(ptr) 		|
-			       ((off64 >> 18) & 0x7ff)	|
+			       ((off64 >> 18) & 0x3ff)	|
 			       ((off64 & 0x7fffc) << 8));
 		return;
 	case R_LARCH_PCALA_HI20:
@@ -238,7 +247,7 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 		write32le(ptr, read32le(ptr) | ((off32 >> 12) << 5));
 		return;
 	case R_LARCH_PCALA_LO12:
-		write32le(ptr, read32le(ptr) | ((val & 0x7ff) << 10));
+		write32le(ptr, read32le(ptr) | ((val & 0xfff) << 10));
 		return;
 	case R_LARCH_PCALA64_LO20:
 		off64 = val + 0x80000000;

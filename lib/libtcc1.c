@@ -47,7 +47,11 @@ typedef union
   DWtype ll;
 } DWunion;
 
+#ifdef __loongarch64
+typedef double XFtype;
+#else
 typedef long double XFtype;
+#endif
 #define WORD_SIZE (sizeof (Wtype) * BITS_PER_UNIT)
 #define HIGH_WORD_COEFF (((UDWtype) 1) << WORD_SIZE)
 
@@ -512,6 +516,7 @@ double __floatundidf(unsigned long long a)
     }
 }
 
+#ifndef __loongarch64
 long double __floatundixf(unsigned long long a)
 {
     DWunion uu; 
@@ -594,8 +599,9 @@ long long __fixdfdi (double a1)
     ret = __fixunsdfdi((s = a1 >= 0) ? a1 : -a1);
     return s ? ret : -ret;
 }
+#endif
 
-#ifndef __arm__
+#if !defined __arm__ && !defined __loongarch64
 unsigned long long __fixunsxfdi (long double a1)
 {
     register union ldouble_long dl1;
@@ -625,7 +631,7 @@ long long __fixxfdi (long double a1)
     ret = __fixunsxfdi((s = a1 >= 0) ? a1 : -a1);
     return s ? ret : -ret;
 }
-#endif /* !ARM */
+#endif /* !ARM && !loongarch64 */
 
 #if defined _WIN64
 /* MSVC x64 intrinsic */
