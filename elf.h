@@ -3426,5 +3426,7 @@ typedef Elf32_Addr Elf32_Conflict;
 #define R_LARCH_SUB6                        106
 #define R_LARCH_ADD_ULEB128                 107
 #define R_LARCH_SUB_ULEB128                 108
+#define R_LARCH_64_PCREL                    109
+#define R_LARCH_CALL36                      110
 
 #endif	/* elf.h */

@@ -208,8 +208,15 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 		return;
 	case R_LARCH_ADD8:
 		*ptr += val;
+		return;
 	case R_LARCH_ADD16:
 		write16le(ptr, read16le(ptr) + val);
+		return;
+	case R_LARCH_ADD24:
+		off32 = (ptr[0] | (ptr[1] << 8) | (ptr[2] << 16)) + val;
+		ptr[0] = off32;
+		ptr[1] = off32 >> 8;
+		ptr[2] = off32 >> 16;
 		return;
 	case R_LARCH_ADD32:
 		write32le(ptr, read32le(ptr) + val);
@@ -222,6 +229,12 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 		return;
 	case R_LARCH_SUB16:
 		write16le(ptr, read16le(ptr) - val);
+		return;
+	case R_LARCH_SUB24:
+		off32 = (ptr[0] | (ptr[1] << 8) | (ptr[2] << 16)) - val;
+		ptr[0] = off32;
+		ptr[1] = off32 >> 8;
+		ptr[2] = off32 >> 16;
 		return;
 	case R_LARCH_SUB32:
 		write32le(ptr, read32le(ptr) - val);
@@ -277,6 +290,9 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 		return;
 	case R_LARCH_32_PCREL:
 		write32le(ptr, val - addr);
+		return;
+	case R_LARCH_64_PCREL:
+		write64le(ptr, val - addr);
 		return;
 	case R_LARCH_RELAX:
 	case R_LARCH_ALIGN:	// TODO: REALLY DO THE ALIGNMENT
