@@ -142,14 +142,17 @@ static void la_movimm(int rd, uint64_t v)
 
     if (sv >= -2048 && sv <= 2047) {
         la_i12(0x02c00000, rd, LA_ZERO, sv); /* addi.d */
-    } else if ((int32_t)v == (int64_t)v) {
-        o(0x14000000 | rd | ((((v + 0x800) >> 12) & 0xfffff) << 5));
-        la_u12(0x03800000, rd, rd, v);       /* ori */
-    } else {
-        o(0x14000000 | rd | ((((v + 0x800) >> 12) & 0xfffff) << 5));
-        la_u12(0x03800000, rd, rd, v);
-        o(0x16000000 | rd | (((v >> 32) & 0xfffff) << 5));
-        la_i12(0x03000000, rd, rd, (int64_t)v >> 52); /* lu52i.d */
+        return;
+    }
+
+    /* Load exact bitfields.  lu12i.w sign-extends bit 31, then lu32i.d and
+       lu52i.d replace the upper fields.  Do not round the low 32 bits: that
+       would corrupt masks such as (1ULL << 52) - 1. */
+    o(0x14000000 | rd | (((v >> 12) & 0xfffff) << 5)); /* lu12i.w */
+    la_u12(0x03800000, rd, rd, v);                     /* ori */
+    if ((int32_t)v != sv) {
+        o(0x16000000 | rd | (((v >> 32) & 0xfffff) << 5)); /* lu32i.d */
+        la_i12(0x03000000, rd, rd, sv >> 52);             /* lu52i.d */
     }
 }
 

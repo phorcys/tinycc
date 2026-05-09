@@ -3482,6 +3482,7 @@ invalid:
                     && type != R_RISCV_RELAX
 #elif defined TCC_TARGET_LOONGARCH64
 		    && type != R_LARCH_RELAX
+		    && type != R_LARCH_ALIGN
 #endif
                    ) {
                 invalid_reloc:
