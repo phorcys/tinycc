@@ -25,4 +25,3 @@ all test: $(filter-out $(SKIP),$(TESTS))
 
 clean:
 	rm -f *.output *.exe *.so *.o
-

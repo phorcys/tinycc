@@ -1,5 +1,6 @@
 #include <stdarg.h>
-#include <stdio.h>
+
+int printf(const char *, ...);
 
 static long sum_ints(int n, ...)
 {
@@ -47,4 +48,3 @@ int main(void)
     printf("mixed=%.1f\n", mixed(5, 1, 2.5, 3, 4.5));
     return 0;
 }
-

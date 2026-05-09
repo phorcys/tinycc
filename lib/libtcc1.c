@@ -531,6 +531,7 @@ long double __floatundixf(unsigned long long a)
         return (long double)r;
     }
 }
+#endif
 
 unsigned long long __fixunssfdi (float a1)
 {
@@ -599,7 +600,6 @@ long long __fixdfdi (double a1)
     ret = __fixunsdfdi((s = a1 >= 0) ? a1 : -a1);
     return s ? ret : -ret;
 }
-#endif
 
 #if !defined __arm__ && !defined __loongarch64
 unsigned long long __fixunsxfdi (long double a1)

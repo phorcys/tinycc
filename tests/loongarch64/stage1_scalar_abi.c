@@ -1,4 +1,4 @@
-#include <stdio.h>
+int puts(const char *);
 
 static int sum9i(int a0, int a1, int a2, int a3, int a4,
                  int a5, int a6, int a7, int a8)
@@ -49,14 +49,20 @@ static unsigned int fto_ui(float x)
 
 int main(void)
 {
-    printf("sum9i=%d\n", sum9i(1, 2, 3, 4, 5, 6, 7, 8, 9));
-    printf("sum10l=%ld\n", sum10l(1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
-    printf("sum9d=%.1f\n", sum9d(1, 2, 3, 4, 5, 6, 7, 8, 9));
-    printf("mix=%.1f\n", mix_args(1, 2.5, 3, 4.5, 5, 6.5f,
-                                  (void *)1, 7, 8.5));
-    printf("indirect=%d\n", call_indirect(sum8i, 1, 2, 3, 4, 5, 6, 7, 8));
-    printf("dto_ul=%lu\n", dto_ul(42.0));
-    printf("fto_ui=%u\n", fto_ui(17.0f));
+    if (sum9i(1, 2, 3, 4, 5, 6, 7, 8, 9) != 18)
+        return 1;
+    if (sum10l(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) != 20)
+        return 2;
+    if (sum9d(1, 2, 3, 4, 5, 6, 7, 8, 9) != 18.0)
+        return 3;
+    if (mix_args(1, 2.5, 3, 4.5, 5, 6.5f, 0, 7, 8.5) != 38.0)
+        return 4;
+    if (call_indirect(sum8i, 1, 2, 3, 4, 5, 6, 7, 8) != 9)
+        return 5;
+    if (dto_ul(42.0) != 42)
+        return 6;
+    if (fto_ui(17.0f) != 17)
+        return 7;
+    puts("stage1 ok");
     return 0;
 }
-

@@ -1,4 +1,4 @@
-#include <stdio.h>
+int printf(const char *, ...);
 
 struct two_i64 { long a, b; };
 struct two_d { double a, b; };
@@ -47,4 +47,3 @@ int main(void)
     printf("b=%ld,%ld,%ld\n", b.a, b.b, b.c);
     return 0;
 }
-

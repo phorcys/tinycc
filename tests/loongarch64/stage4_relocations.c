@@ -1,4 +1,4 @@
-#include <stdio.h>
+int printf(const char *, ...);
 
 static long global_value = 123;
 static long global_array[4] = { 1, 2, 3, 4 };
@@ -35,4 +35,3 @@ int main(void)
     printf("addr=%d\n", &global_array[3] > &global_array[0]);
     return 0;
 }
-
