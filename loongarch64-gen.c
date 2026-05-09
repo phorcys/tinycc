@@ -68,6 +68,8 @@ enum {
     LA_RA = 1,
     LA_SP = 3,
     LA_A0 = 4,
+    LA_T0 = 12,
+    LA_T1 = 13,
     LA_FP = 22,
     LA_TMP0 = 12,
 };
@@ -117,6 +119,11 @@ static void la_u12(uint32_t op, int rd, int rj, int imm)
     o(op | rd | (rj << 5) | ((imm & 0xfff) << 10));
 }
 
+static void la_u6(uint32_t op, int rd, int rj, int imm)
+{
+    o(op | rd | (rj << 5) | ((imm & 0x3f) << 10));
+}
+
 static void la_mov(int rd, int rj)
 {
     if (rd != rj)
@@ -136,7 +143,7 @@ static void la_movimm(int rd, uint64_t v)
         o(0x14000000 | rd | ((((v + 0x800) >> 12) & 0xfffff) << 5));
         la_u12(0x03800000, rd, rd, v);
         o(0x16000000 | rd | (((v >> 32) & 0xfffff) << 5));
-        la_i12(0x03000000, rd, rd, v >> 52); /* lu52i.d */
+        la_i12(0x03000000, rd, rd, (int64_t)v >> 52); /* lu52i.d */
     }
 }
 
@@ -156,14 +163,19 @@ static void la_ldst(uint32_t op, int rd, int base, int off)
     la_i12(op, rd, base, off);
 }
 
+static void la_sp_adjust(int bytes)
+{
+    la_addi_large(LA_SP, LA_SP, bytes);
+}
+
 static int la_addr_reg(int base, int *off)
 {
     int fc = *off;
     if (fc >= -2048 && fc <= 2047)
         return base;
-    o(0x14000000 | LA_TMP0 | ((((uint32_t)(fc + 0x800) >> 12) & 0xfffff) << 5));
+    o(0x14000000 | LA_TMP0 | ((((uint32_t)fc + 0x800) >> 12) << 5));
     la_rrr(0x00108000, LA_TMP0, LA_TMP0, base); /* add.d */
-    *off = (int32_t)fc << 20 >> 20;
+    *off = ((fc & 0xfff) ^ 0x800) - 0x800;
     return LA_TMP0;
 }
 
@@ -352,25 +364,84 @@ ST_FUNC void store(int r, SValue *sv)
 
 ST_FUNC void gfunc_call(int nb_args)
 {
-    int i;
+    int i, align, size, stack_size = 0;
+    int *ainfo = tcc_mallocz(nb_args * sizeof *ainfo);
     CType *func_type = &vtop[-nb_args].type;
     Sym *sa = func_type->ref->next;
     int ai = 0, af = 0;
 
     for (i = 0; i < nb_args; i++) {
         SValue *sv = &vtop[1 + i - nb_args];
-        int rc;
-        if (is_float(sv->type.t))
-            rc = RC_F(af++);
-        else
-            rc = RC_R(ai++);
-        if (ai > 8 || af > 8)
-            tcc_error("loongarch64: stack call arguments not implemented");
-        vrotb(nb_args - i);
-        gv(rc);
-        vrott(nb_args - i);
+        int bt = sv->type.t & VT_BTYPE;
+        size = type_size(&sv->type, &align);
+        if (bt == VT_STRUCT)
+            tcc_error("loongarch64: struct call arguments not implemented");
+        if (bt == VT_LDOUBLE)
+            tcc_error("loongarch64: long double call arguments not implemented");
+        if (align < 8)
+            align = 8;
+        if (is_float(sv->type.t)) {
+            if (af < 8)
+                ainfo[i] = 1 | (af++ << 8);
+            else
+                ainfo[i] = 2;
+        } else {
+            if (ai < 8)
+                ainfo[i] = 0 | (ai++ << 8);
+            else
+                ainfo[i] = 2;
+        }
+        if (ainfo[i] == 2) {
+            stack_size = (stack_size + align - 1) & -align;
+            ainfo[i] |= stack_size << 8;
+            stack_size += (size + 7) & -8;
+        }
         if (sa)
             sa = sa->next;
+    }
+    stack_size = (stack_size + 15) & -16;
+
+    if (stack_size) {
+        la_sp_adjust(-stack_size);
+        for (i = 0; i < nb_args; i++) {
+            if ((ainfo[i] & 0xff) == 2) {
+                int reg, off = (ainfo[i] >> 8) & 0xffff;
+                vrotb(nb_args - i);
+                size = type_size(&vtop->type, &align);
+                if (is_float(vtop->type.t)) {
+                    gv(RC_FLOAT);
+                    reg = freg(vtop->r);
+                    la_ldst(size == 4 ? 0x2b400000 : 0x2bc00000,
+                            reg, LA_SP, off);
+                } else {
+                    gv(RC_INT);
+                    reg = ireg(vtop->r);
+                    la_ldst(size == 4 ? 0x29800000 : 0x29c00000,
+                            reg, LA_SP, off);
+                }
+                vtop->r = VT_CONST;
+                vrott(nb_args - i);
+            }
+        }
+    }
+
+    if (!((vtop[-nb_args].r & (VT_VALMASK | VT_LVAL)) == VT_CONST &&
+          (vtop[-nb_args].r & VT_SYM))) {
+        vrotb(nb_args + 1);
+        load(TREG_R(7), vtop);
+        la_mov(LA_T1, ireg(TREG_R(7)));
+        vtop->r = VT_CONST;
+        vrott(nb_args + 1);
+    }
+
+    for (i = 0; i < nb_args; i++) {
+        int kind = ainfo[i] & 0xff;
+        if (kind != 2) {
+            int reg = (ainfo[i] >> 8) & 0xff;
+            vrotb(nb_args - i);
+            gv(kind == 1 ? RC_F(reg) : RC_R(reg));
+            vrott(nb_args - i);
+        }
     }
     vrotb(nb_args + 1);
     save_regs(nb_args + 1);
@@ -378,13 +449,12 @@ ST_FUNC void gfunc_call(int nb_args)
         greloca(cur_text_section, vtop->sym, ind, R_LARCH_B26, vtop->c.i);
         o(0x54000000); /* bl */
     } else {
-        if (ai >= 8)
-            tcc_error("loongarch64: indirect calls with 8 integer args not implemented");
-        gv(RC_R(7));
-        o(0x4c000000 | LA_RA | (ireg(vtop->r) << 5)); /* jirl ra,reg,0 */
+        o(0x4c000000 | LA_RA | (LA_T1 << 5)); /* jirl ra,t1,0 */
     }
     vtop -= nb_args + 1;
-
+    if (stack_size)
+        la_sp_adjust(stack_size);
+    tcc_free(ainfo);
 }
 
 static int func_sub_sp_offset;
@@ -393,7 +463,7 @@ ST_FUNC void gfunc_prolog(Sym *func_sym)
 {
     CType *func_type = &func_sym->type;
     Sym *sym = func_type->ref;
-    int ai = 0, af = 0;
+    int ai = 0, af = 0, stack_off = 0;
     int align, size;
 
     loc = -16;
@@ -407,20 +477,38 @@ ST_FUNC void gfunc_prolog(Sym *func_sym)
     while ((sym = sym->next) != NULL) {
         int r;
         size = type_size(&sym->type, &align);
+        if ((sym->type.t & VT_BTYPE) == VT_STRUCT)
+            tcc_error("loongarch64: struct parameters not implemented");
+        if ((sym->type.t & VT_BTYPE) == VT_LDOUBLE)
+            tcc_error("loongarch64: long double parameters not implemented");
+        if (align < 8)
+            align = 8;
         loc = (loc - size) & -align;
         if (is_float(sym->type.t)) {
-            if (af >= 8)
-                tcc_error("loongarch64: stack parameters not implemented");
-            r = TREG_F(af++);
+            if (af < 8) {
+                r = TREG_F(af++);
+                vset(&sym->type, VT_LOCAL | VT_LVAL, loc);
+                store(r, vtop);
+                vtop--;
+                sym_push(sym->v & ~SYM_FIELD, &sym->type, VT_LOCAL | VT_LVAL, loc);
+            } else {
+                stack_off = (stack_off + align - 1) & -align;
+                sym_push(sym->v & ~SYM_FIELD, &sym->type, VT_LLOCAL | VT_LVAL, stack_off);
+                stack_off += (size + 7) & -8;
+            }
         } else {
-            if (ai >= 8)
-                tcc_error("loongarch64: stack parameters not implemented");
-            r = TREG_R(ai++);
+            if (ai < 8) {
+                r = TREG_R(ai++);
+                vset(&sym->type, VT_LOCAL | VT_LVAL, loc);
+                store(r, vtop);
+                vtop--;
+                sym_push(sym->v & ~SYM_FIELD, &sym->type, VT_LOCAL | VT_LVAL, loc);
+            } else {
+                stack_off = (stack_off + align - 1) & -align;
+                sym_push(sym->v & ~SYM_FIELD, &sym->type, VT_LLOCAL | VT_LVAL, stack_off);
+                stack_off += (size + 7) & -8;
+            }
         }
-        vset(&sym->type, VT_LOCAL | VT_LVAL, loc);
-        store(r, vtop);
-        vtop--;
-        sym_push(sym->v & ~SYM_FIELD, &sym->type, VT_LOCAL | VT_LVAL, loc);
     }
 }
 
@@ -713,8 +801,8 @@ ST_FUNC void gen_cvt_itof(int t)
         is64 = bt == VT_LLONG || bt == VT_PTR || bt == VT_FUNC;
         if (!is64) {
             int zr = ireg(gv(RC_INT));
-            la_i12(0x00410000, zr, zr, 32); /* slli.d */
-            la_i12(0x00450000, zr, zr, 32); /* srli.d */
+            la_u6(0x00410000, zr, zr, 32); /* slli.d */
+            la_u6(0x00450000, zr, zr, 32); /* srli.d */
             vtop->type.t = VT_LLONG | VT_UNSIGNED;
         }
         func = (t & VT_BTYPE) == VT_DOUBLE ? TOK___floatundidf : TOK___floatundisf;
@@ -751,9 +839,6 @@ ST_FUNC void gen_cvt_ftoi(int t)
 
     if ((vtop->type.t & VT_BTYPE) == VT_LDOUBLE)
         tcc_error("loongarch64: long double to integer not implemented");
-    if (t & VT_UNSIGNED)
-        tcc_error("loongarch64: floating to unsigned integer not implemented");
-
     ft = vtop->type.t & VT_BTYPE;
     is64 = (t & VT_BTYPE) == VT_LLONG || (t & VT_BTYPE) == VT_PTR;
     sr = freg(gv(RC_FLOAT));

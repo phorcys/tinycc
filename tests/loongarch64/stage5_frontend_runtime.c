@@ -1,4 +1,4 @@
-#include <stdio.h>
+int printf(const char *, ...);
 
 static int vla_sum(int n)
 {
@@ -32,4 +32,3 @@ int main(void)
            computed_goto(7));
     return 0;
 }
-
