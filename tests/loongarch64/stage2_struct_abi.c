@@ -1,4 +1,4 @@
-int printf(const char *, ...);
+int puts(const char *);
 
 struct two_i64 { long a, b; };
 struct two_d { double a, b; };
@@ -41,9 +41,14 @@ int main(void)
     struct mixed m = add_mixed((struct mixed){1, 2});
     struct big b = add_big((struct big){1, 2, 3});
 
-    printf("i=%ld,%ld\n", i.a, i.b);
-    printf("d=%.1f,%.1f\n", d.a, d.b);
-    printf("m=%.1f,%ld\n", m.a, m.b);
-    printf("b=%ld,%ld,%ld\n", b.a, b.b, b.c);
+    if (i.a != 11 || i.b != 22)
+        return 1;
+    if (d.a != 2.5 || d.b != 4.5)
+        return 2;
+    if (m.a != 4.5 || m.b != 6)
+        return 3;
+    if (b.a != 2 || b.b != 4 || b.c != 6)
+        return 4;
+    puts("stage2 ok");
     return 0;
 }

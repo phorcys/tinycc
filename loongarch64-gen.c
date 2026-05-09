@@ -70,6 +70,7 @@ enum {
     LA_A0 = 4,
     LA_T0 = 12,
     LA_T1 = 13,
+    LA_T2 = 14,
     LA_FP = 22,
     LA_TMP0 = 12,
 };
@@ -177,6 +178,148 @@ static int la_addr_reg(int base, int *off)
     la_rrr(0x00108000, LA_TMP0, LA_TMP0, base); /* add.d */
     *off = ((fc & 0xfff) ^ 0x800) - 0x800;
     return LA_TMP0;
+}
+
+static void la_load_symaddr(int rd, Sym *sym, int64_t addend);
+
+static void la_svalue_addr(int rd, SValue *sv)
+{
+    int fr = sv->r & VT_VALMASK;
+    int off = sv->c.i;
+    int base;
+
+    if (!(sv->r & VT_LVAL))
+        tcc_error("loongarch64: aggregate is not an lvalue");
+    if (fr == VT_LOCAL || fr == VT_LLOCAL) {
+        base = LA_FP;
+    } else if (fr < VT_CONST) {
+        base = ireg(fr);
+    } else if (fr == VT_CONST) {
+        if (sv->r & VT_SYM) {
+            la_load_symaddr(rd, sv->sym, sv->c.i);
+            return;
+        }
+        la_movimm(rd, sv->c.i);
+        return;
+    } else {
+        tcc_error("loongarch64: unsupported aggregate address kind 0x%x", fr);
+    }
+    la_addi_large(rd, base, off);
+}
+
+static void la_memcpy_reg(int dst, int dst_off, SValue *src, int size)
+{
+    int off;
+
+    la_svalue_addr(LA_T0, src);
+    for (off = 0; off < size; off += 8) {
+        int n = size - off;
+        int base = LA_T0, o1 = off, base2 = dst, o2 = dst_off + off;
+        if (n >= 8) {
+            base = la_addr_reg(base, &o1);
+            la_ldst(0x28c00000, LA_T2, base, o1);
+            base2 = la_addr_reg(base2, &o2);
+            la_ldst(0x29c00000, LA_T2, base2, o2);
+        } else {
+            while (n-- > 0) {
+                o1 = off + n;
+                o2 = dst_off + off + n;
+                base = la_addr_reg(LA_T0, &o1);
+                la_ldst(0x2a000000, LA_T2, base, o1);
+                base2 = la_addr_reg(dst, &o2);
+                la_ldst(0x29000000, LA_T2, base2, o2);
+            }
+        }
+    }
+}
+
+static void la_memcpy_local_from_reg(int loc_off, int src, int size)
+{
+    int off;
+
+    for (off = 0; off < size; off += 8) {
+        int n = size - off;
+        int base, o1 = off, o2 = loc_off + off;
+        if (n >= 8) {
+            base = la_addr_reg(src, &o1);
+            la_ldst(0x28c00000, LA_T2, base, o1);
+            base = la_addr_reg(LA_FP, &o2);
+            la_ldst(0x29c00000, LA_T2, base, o2);
+        } else {
+            while (n-- > 0) {
+                o1 = off + n;
+                o2 = loc_off + off + n;
+                base = la_addr_reg(src, &o1);
+                la_ldst(0x2a000000, LA_T2, base, o1);
+                base = la_addr_reg(LA_FP, &o2);
+                la_ldst(0x29000000, LA_T2, base, o2);
+            }
+        }
+    }
+}
+
+static void la_load_slot(int r, SValue *src, int off, int vt)
+{
+    SValue sv = *src;
+    sv.type.t = vt;
+    sv.type.ref = NULL;
+    sv.c.i += off;
+    load(r, &sv);
+}
+
+static int la_struct_class_rec(CType *type, int *cls, int *ofs, int base)
+{
+    int bt = type->t & VT_BTYPE;
+
+    if (bt == VT_STRUCT) {
+        Sym *f;
+        if (type->ref->type.t == VT_UNION)
+            return 0;
+        for (f = type->ref->next; f; f = f->next)
+            if (!la_struct_class_rec(&f->type, cls, ofs, base + f->c))
+                return 0;
+        return 1;
+    }
+    if (type->t & VT_ARRAY)
+        return 0;
+    if (bt == VT_LDOUBLE)
+        return 0;
+    if (base >= 16)
+        return 0;
+    {
+        int slot = base >> 3;
+        int c = is_float(type->t) ? RC_FLOAT : RC_INT;
+        if (cls[slot] && cls[slot] != c)
+            cls[slot] = RC_INT;
+        else
+            cls[slot] = c;
+        if (ofs[slot] < 0 || base < ofs[slot])
+            ofs[slot] = base;
+    }
+    return 1;
+}
+
+static void la_struct_class(CType *type, int *nregs, int cls[2], int ofs[2], int vt[2])
+{
+    int align, size = type_size(type, &align), i;
+
+    cls[0] = cls[1] = 0;
+    ofs[0] = ofs[1] = -1;
+    vt[0] = vt[1] = VT_LLONG;
+    *nregs = (size + 7) >> 3;
+    if (size <= 0 || size > 16 || !la_struct_class_rec(type, cls, ofs, 0)) {
+        cls[0] = cls[1] = RC_INT;
+        ofs[0] = 0;
+        ofs[1] = 8;
+        return;
+    }
+    for (i = 0; i < *nregs; ++i) {
+        if (!cls[i]) {
+            cls[i] = RC_INT;
+            ofs[i] = i * 8;
+        }
+        vt[i] = cls[i] == RC_FLOAT ? VT_DOUBLE : VT_LLONG;
+    }
 }
 
 static void la_load_symaddr(int rd, Sym *sym, int64_t addend)
@@ -364,8 +507,21 @@ ST_FUNC void store(int r, SValue *sv)
 
 ST_FUNC void gfunc_call(int nb_args)
 {
-    int i, align, size, stack_size = 0;
-    int *ainfo = tcc_mallocz(nb_args * sizeof *ainfo);
+    typedef struct LAArgSlot {
+        int kind;
+        int reg;
+        int off;
+        int src_off;
+        int vt;
+        int size;
+    } LAArgSlot;
+    typedef struct LAArgInfo {
+        int n;
+        int byref;
+        LAArgSlot slot[2];
+    } LAArgInfo;
+    int i, j, align, size, stack_size = 0, temp_size = 0;
+    LAArgInfo *ainfo = tcc_mallocz(nb_args * sizeof *ainfo);
     CType *func_type = &vtop[-nb_args].type;
     Sym *sa = func_type->ref->next;
     int ai = 0, af = 0;
@@ -374,54 +530,122 @@ ST_FUNC void gfunc_call(int nb_args)
         SValue *sv = &vtop[1 + i - nb_args];
         int bt = sv->type.t & VT_BTYPE;
         size = type_size(&sv->type, &align);
-        if (bt == VT_STRUCT)
-            tcc_error("loongarch64: struct call arguments not implemented");
         if (bt == VT_LDOUBLE)
             tcc_error("loongarch64: long double call arguments not implemented");
         if (align < 8)
             align = 8;
-        if (is_float(sv->type.t)) {
-            if (af < 8)
-                ainfo[i] = 1 | (af++ << 8);
-            else
-                ainfo[i] = 2;
+        if (bt == VT_STRUCT) {
+            int nregs, cls[2], ofs[2], vt[2];
+            if (size > 16) {
+                ainfo[i].n = 1;
+                ainfo[i].byref = 1;
+                temp_size = (temp_size + align - 1) & -align;
+                ainfo[i].slot[0].off = temp_size;
+                temp_size += size;
+                ainfo[i].slot[0].vt = VT_PTR;
+                ainfo[i].slot[0].size = PTR_SIZE;
+                if (ai < 8) {
+                    ainfo[i].slot[0].kind = 0;
+                    ainfo[i].slot[0].reg = ai++;
+                } else {
+                    ainfo[i].slot[0].kind = 2;
+                    stack_size = (stack_size + 7) & -8;
+                    ainfo[i].slot[0].src_off = stack_size;
+                    stack_size += 8;
+                }
+            } else {
+                la_struct_class(&sv->type, &nregs, cls, ofs, vt);
+                ainfo[i].n = nregs;
+                for (j = 0; j < nregs; ++j) {
+                    ainfo[i].slot[j].src_off = j * 8;
+                    ainfo[i].slot[j].vt = vt[j];
+                    ainfo[i].slot[j].size = size - j * 8 >= 8 ? 8 : size - j * 8;
+                    if (cls[j] == RC_FLOAT && af < 8) {
+                        ainfo[i].slot[j].kind = 1;
+                        ainfo[i].slot[j].reg = af++;
+                    } else if (ai < 8) {
+                        ainfo[i].slot[j].kind = 0;
+                        ainfo[i].slot[j].reg = ai++;
+                    } else {
+                        ainfo[i].slot[j].kind = 2;
+                        stack_size = (stack_size + 7) & -8;
+                        ainfo[i].slot[j].off = stack_size;
+                        stack_size += 8;
+                    }
+                }
+            }
+        } else if (is_float(sv->type.t)) {
+            ainfo[i].n = 1;
+            ainfo[i].slot[0].vt = sv->type.t;
+            ainfo[i].slot[0].size = size;
+            if (af < 8) {
+                ainfo[i].slot[0].kind = 1;
+                ainfo[i].slot[0].reg = af++;
+            } else {
+                ainfo[i].slot[0].kind = 2;
+                stack_size = (stack_size + align - 1) & -align;
+                ainfo[i].slot[0].off = stack_size;
+                stack_size += (size + 7) & -8;
+            }
         } else {
-            if (ai < 8)
-                ainfo[i] = 0 | (ai++ << 8);
-            else
-                ainfo[i] = 2;
-        }
-        if (ainfo[i] == 2) {
-            stack_size = (stack_size + align - 1) & -align;
-            ainfo[i] |= stack_size << 8;
-            stack_size += (size + 7) & -8;
+            ainfo[i].n = 1;
+            ainfo[i].slot[0].vt = sv->type.t;
+            ainfo[i].slot[0].size = size;
+            if (ai < 8) {
+                ainfo[i].slot[0].kind = 0;
+                ainfo[i].slot[0].reg = ai++;
+            } else {
+                ainfo[i].slot[0].kind = 2;
+                stack_size = (stack_size + align - 1) & -align;
+                ainfo[i].slot[0].off = stack_size;
+                stack_size += (size + 7) & -8;
+            }
         }
         if (sa)
             sa = sa->next;
     }
-    stack_size = (stack_size + 15) & -16;
+    stack_size = (stack_size + temp_size + 15) & -16;
 
     if (stack_size) {
         la_sp_adjust(-stack_size);
         for (i = 0; i < nb_args; i++) {
-            if ((ainfo[i] & 0xff) == 2) {
-                int reg, off = (ainfo[i] >> 8) & 0xffff;
-                vrotb(nb_args - i);
-                size = type_size(&vtop->type, &align);
-                if (is_float(vtop->type.t)) {
-                    gv(RC_FLOAT);
-                    reg = freg(vtop->r);
-                    la_ldst(size == 4 ? 0x2b400000 : 0x2bc00000,
-                            reg, LA_SP, off);
-                } else {
-                    gv(RC_INT);
-                    reg = ireg(vtop->r);
-                    la_ldst(size == 4 ? 0x29800000 : 0x29c00000,
-                            reg, LA_SP, off);
+            int consumed = 0;
+            vrotb(nb_args - i);
+            if (ainfo[i].byref) {
+                int temp_off = stack_size - temp_size + ainfo[i].slot[0].off;
+                la_memcpy_reg(LA_SP, temp_off, vtop, type_size(&vtop->type, &align));
+                consumed = 1;
+                if (ainfo[i].slot[0].kind == 2) {
+                    la_addi_large(LA_T0, LA_SP, temp_off);
+                    la_ldst(0x29c00000, LA_T0, LA_SP, ainfo[i].slot[0].src_off);
                 }
-                vtop->r = VT_CONST;
-                vrott(nb_args - i);
+            } else {
+                for (j = 0; j < ainfo[i].n; ++j)
+                    if (ainfo[i].slot[j].kind == 2) {
+                        int reg, off = ainfo[i].slot[j].off;
+                        int slot_size = ainfo[i].slot[j].size;
+                        if ((vtop->type.t & VT_BTYPE) == VT_STRUCT) {
+                            la_load_slot(TREG_R(7), vtop, ainfo[i].slot[j].src_off,
+                                         ainfo[i].slot[j].vt);
+                            reg = ireg(TREG_R(7));
+                            la_ldst(0x29c00000, reg, LA_SP, off);
+                        } else if (is_float(vtop->type.t)) {
+                            gv(RC_FLOAT);
+                            reg = freg(vtop->r);
+                            la_ldst(slot_size == 4 ? 0x2b400000 : 0x2bc00000,
+                                    reg, LA_SP, off);
+                        } else {
+                            gv(RC_INT);
+                            reg = ireg(vtop->r);
+                            la_ldst(slot_size == 4 ? 0x29800000 : 0x29c00000,
+                                    reg, LA_SP, off);
+                        }
+                        consumed = 1;
+                    }
             }
+            if (consumed)
+                vtop->r = VT_CONST;
+            vrott(nb_args - i);
         }
     }
 
@@ -435,13 +659,23 @@ ST_FUNC void gfunc_call(int nb_args)
     }
 
     for (i = 0; i < nb_args; i++) {
-        int kind = ainfo[i] & 0xff;
-        if (kind != 2) {
-            int reg = (ainfo[i] >> 8) & 0xff;
-            vrotb(nb_args - i);
-            gv(kind == 1 ? RC_F(reg) : RC_R(reg));
-            vrott(nb_args - i);
+        vrotb(nb_args - i);
+        for (j = 0; j < ainfo[i].n; ++j) {
+            int kind = ainfo[i].slot[j].kind;
+            int reg = ainfo[i].slot[j].reg;
+            if (kind == 2)
+                continue;
+            if (ainfo[i].byref) {
+                int temp_off = stack_size - temp_size + ainfo[i].slot[0].off;
+                la_addi_large(ireg(TREG_R(reg)), LA_SP, temp_off);
+            } else if ((vtop->type.t & VT_BTYPE) == VT_STRUCT) {
+                la_load_slot(kind == 1 ? TREG_F(reg) : TREG_R(reg), vtop,
+                             ainfo[i].slot[j].src_off, ainfo[i].slot[j].vt);
+            } else {
+                gv(kind == 1 ? RC_F(reg) : RC_R(reg));
+            }
         }
+        vrott(nb_args - i);
     }
     vrotb(nb_args + 1);
     save_regs(nb_args + 1);
@@ -471,18 +705,77 @@ ST_FUNC void gfunc_prolog(Sym *func_sym)
     ind += 4 * 4;
 
     size = type_size(&func_vt, &align);
-    if (size > 16)
-        tcc_error("loongarch64: large struct return not implemented");
+    if ((func_vt.t & VT_BTYPE) == VT_STRUCT && size > 16) {
+        loc = (loc - PTR_SIZE) & -PTR_SIZE;
+        func_vc = loc;
+        vset(&char_pointer_type, VT_LOCAL | VT_LVAL, loc);
+        store(TREG_R(ai++), vtop);
+        vtop--;
+    }
 
     while ((sym = sym->next) != NULL) {
         int r;
         size = type_size(&sym->type, &align);
-        if ((sym->type.t & VT_BTYPE) == VT_STRUCT)
-            tcc_error("loongarch64: struct parameters not implemented");
         if ((sym->type.t & VT_BTYPE) == VT_LDOUBLE)
             tcc_error("loongarch64: long double parameters not implemented");
         if (align < 8)
             align = 8;
+        if ((sym->type.t & VT_BTYPE) == VT_STRUCT) {
+            if (size > 16) {
+                int ptr_loc;
+                loc = (loc - size) & -align;
+                ptr_loc = (loc - PTR_SIZE) & -PTR_SIZE;
+                loc = ptr_loc;
+                if (ai < 8) {
+                    vset(&char_pointer_type, VT_LOCAL | VT_LVAL, ptr_loc);
+                    store(TREG_R(ai++), vtop);
+                    vtop--;
+                } else {
+                    stack_off = (stack_off + 7) & -8;
+                    vset(&char_pointer_type, VT_LLOCAL | VT_LVAL, stack_off);
+                    load(TREG_R(7), vtop);
+                    vtop--;
+                    stack_off += 8;
+                    vset(&char_pointer_type, VT_LOCAL | VT_LVAL, ptr_loc);
+                    store(TREG_R(7), vtop);
+                    vtop--;
+                }
+                vset(&char_pointer_type, VT_LOCAL | VT_LVAL, ptr_loc);
+                load(TREG_R(7), vtop);
+                vtop--;
+                la_memcpy_local_from_reg(ptr_loc + PTR_SIZE, ireg(TREG_R(7)), size);
+                sym_push(sym->v & ~SYM_FIELD, &sym->type,
+                         VT_LOCAL | VT_LVAL, ptr_loc + PTR_SIZE);
+            } else {
+                int nregs, cls[2], ofs[2], vt[2], j;
+                la_struct_class(&sym->type, &nregs, cls, ofs, vt);
+                loc = (loc - size) & -align;
+                for (j = 0; j < nregs; ++j) {
+                    int dst_off = loc + j * 8;
+                    CType slot_type = sym->type;
+                    slot_type.t = vt[j];
+                    slot_type.ref = NULL;
+                    vset(&slot_type, VT_LOCAL | VT_LVAL, dst_off);
+                    if (cls[j] == RC_FLOAT && af < 8)
+                        store(TREG_F(af++), vtop);
+                    else if (ai < 8)
+                        store(TREG_R(ai++), vtop);
+                    else {
+                        stack_off = (stack_off + 7) & -8;
+                        vset(&slot_type, VT_LLOCAL | VT_LVAL, stack_off);
+                        load(TREG_R(7), vtop);
+                        vtop--;
+                        stack_off += 8;
+                        vset(&slot_type, VT_LOCAL | VT_LVAL, dst_off);
+                        store(TREG_R(7), vtop);
+                    }
+                    vtop--;
+                }
+                sym_push(sym->v & ~SYM_FIELD, &sym->type,
+                         VT_LOCAL | VT_LVAL, loc);
+            }
+            continue;
+        }
         loc = (loc - size) & -align;
         if (is_float(sym->type.t)) {
             if (af < 8) {
@@ -516,25 +809,61 @@ ST_FUNC int gfunc_sret(CType *vt, int variadic, CType *ret, int *align,
 		       int *regsize)
 {
     int a, size = type_size(vt, &a);
+    int nregs, cls[2], ofs[2], st[2];
     if ((vt->t & VT_BTYPE) != VT_STRUCT)
         return 1;
     if (size > 16)
         return 0;
-    ret->t = size <= 4 ? VT_INT : VT_LLONG;
+    la_struct_class(vt, &nregs, cls, ofs, st);
+    if (nregs == 2 && cls[0] != cls[1])
+        return -1;
+    ret->t = st[0];
     ret->ref = NULL;
     *align = 8;
     *regsize = 8;
-    return (size + 7) >> 3;
+    return nregs;
 }
 
 ST_FUNC void arch_transfer_ret_regs(int aftercall)
 {
-    tcc_error("%s: todo", __func__);
+    int nregs, cls[2], ofs[2], vt[2];
+    la_struct_class(&vtop->type, &nregs, cls, ofs, vt);
+    if (nregs != 2 || cls[0] == cls[1])
+        tcc_error("loongarch64: unexpected mixed struct return");
+    vpushv(vtop);
+    vtop->type.t = vt[0];
+    vtop->type.ref = NULL;
+    (aftercall ? store : load)(cls[0] == RC_FLOAT ? REG_FRET : REG_IRET, vtop);
+    vtop->c.i += 8;
+    vtop->type.t = vt[1];
+    vtop->type.ref = NULL;
+    (aftercall ? store : load)(cls[1] == RC_FLOAT ? REG_FRET : REG_IRET, vtop);
+    vtop--;
 }
 
 ST_FUNC void gfunc_return(CType *func_type)
 {
-    if (is_float(func_type->t))
+    if ((func_type->t & VT_BTYPE) == VT_STRUCT) {
+        CType ret_type;
+        int ret_align, ret_nregs, regsize, size, align, n;
+        ret_nregs = gfunc_sret(func_type, func_var, &ret_type,
+                               &ret_align, &regsize);
+        if (ret_nregs < 0) {
+            arch_transfer_ret_regs(0);
+        } else if (ret_nregs == 0) {
+            vset(&char_pointer_type, VT_LOCAL | VT_LVAL, func_vc);
+            load(TREG_R(7), vtop);
+            vtop--;
+            size = type_size(func_type, &align);
+            la_memcpy_reg(ireg(TREG_R(7)), 0, vtop, size);
+        } else {
+            int cls[2], ofs[2], vt[2], nregs;
+            la_struct_class(func_type, &nregs, cls, ofs, vt);
+            for (n = 0; n < nregs; ++n)
+                la_load_slot(cls[n] == RC_FLOAT ? TREG_F(n) : TREG_R(n),
+                             vtop, n * 8, vt[n]);
+        }
+    } else if (is_float(func_type->t))
         gv(RC_FRET);
     else
         gv(RC_IRET);
