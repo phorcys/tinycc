@@ -275,12 +275,20 @@
     } __builtin_va_list;
 
 #endif
-#elif defined __riscv
+#elif defined __riscv || defined __loongarch64
     typedef char *__builtin_va_list;
+#if defined __riscv
     #define __va_reg_size (__riscv_xlen >> 3)
+#else
+    #define __va_reg_size (__loongarch_grlen >> 3)
+#endif
     #define _tcc_align(addr,type) (((unsigned long)addr + __alignof__(type) - 1) \
                                   & -(__alignof__(type)))
+#if defined __loongarch64
+    #define __builtin_va_arg(ap,type) (*(sizeof(type) > (2*__va_reg_size) ? *(type **)((ap += __va_reg_size) - __va_reg_size) : (ap = (va_list)(_tcc_align(ap,type) + (sizeof(type)+__va_reg_size - 1)& -__va_reg_size), (type *)(ap - __va_reg_size))))
+#else
     #define __builtin_va_arg(ap,type) (*(sizeof(type) > (2*__va_reg_size) ? *(type **)((ap += __va_reg_size) - __va_reg_size) : (ap = (va_list)(_tcc_align(ap,type) + (sizeof(type)+__va_reg_size - 1)& -__va_reg_size), (type *)(ap - ((sizeof(type)+ __va_reg_size - 1)& -__va_reg_size)))))
+#endif
 
 #else /* __i386__ */
     typedef char *__builtin_va_list;
