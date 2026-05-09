@@ -466,23 +466,43 @@ ST_FUNC int find_elf_sym(Section *s, const char *name)
 {
     ElfW(Sym) *sym;
     Section *hs;
-    int nbuckets, sym_index, h;
+    int nbuckets, sym_index, h, nb_syms, undef_sym;
     const char *name1;
 
+    undef_sym = 0;
     hs = s->hash;
-    if (!hs)
-        return 0;
-    nbuckets = ((int *)hs->data)[0];
-    h = elf_hash((unsigned char *) name) % nbuckets;
-    sym_index = ((int *)hs->data)[2 + h];
-    while (sym_index != 0) {
-        sym = &((ElfW(Sym) *)s->data)[sym_index];
-        name1 = (char *) s->link->data + sym->st_name;
-        if (!strcmp(name, name1))
-            return sym_index;
-        sym_index = ((int *)hs->data)[2 + nbuckets + sym_index];
+    if (hs) {
+        nbuckets = ((int *)hs->data)[0];
+        h = elf_hash((unsigned char *) name) % nbuckets;
+        sym_index = ((int *)hs->data)[2 + h];
+        while (sym_index != 0) {
+            sym = &((ElfW(Sym) *)s->data)[sym_index];
+            name1 = (char *) s->link->data + sym->st_name;
+            if (!strcmp(name, name1)) {
+                if (sym->st_shndx != SHN_UNDEF)
+                    return sym_index;
+                if (!undef_sym)
+                    undef_sym = sym_index;
+            }
+            sym_index = ((int *)hs->data)[2 + nbuckets + sym_index];
+        }
     }
-    return 0;
+
+    /* Some embedding builds can temporarily get a stale hash table while the
+       symbol table is still authoritative. Keep lookups correct, then let the
+       normal hash maintenance catch up or be rebuilt later. */
+    nb_syms = s->data_offset / sizeof(ElfW(Sym));
+    for (sym_index = 1; sym_index < nb_syms; sym_index++) {
+        sym = &((ElfW(Sym) *)s->data)[sym_index];
+        name1 = (char *)s->link->data + sym->st_name;
+        if (!strcmp(name, name1)) {
+            if (sym->st_shndx != SHN_UNDEF)
+                return sym_index;
+            if (!undef_sym)
+                undef_sym = sym_index;
+        }
+    }
+    return undef_sym;
 }
 
 /* return elf symbol value, signal error if 'err' is nonzero, decorate
