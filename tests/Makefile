@@ -17,6 +17,7 @@ TESTS = \
  abitest \
  asm-c-connect-test \
  vla_test-run \
+ loongarch64-dir \
  tests2-dir \
  pp-dir \
  memtest \
@@ -39,6 +40,9 @@ ifeq (-$(CONFIG_arm_eabi)-$(CONFIG_arm_vfp)-,-yes--)
 endif
 ifeq (,$(filter i386 x86_64,$(ARCH)))
  TESTS := $(filter-out asm-c-connect-test,$(TESTS))
+endif
+ifneq ($(ARCH),loongarch64)
+ TESTS := $(filter-out loongarch64-dir,$(TESTS))
 endif
 ifeq ($(OS),Windows_NT) # for libtcc_test to find libtcc.dll
  PATH := $(CURDIR)/$(TOP)$(if $(findstring ;,$(PATH)),;,:)$(PATH)
@@ -346,4 +350,3 @@ clean:
 	rm -f ex? tcc_g weaktest.*.txt *.def *.pdb *.obj libtcc_test_mt
 	@$(MAKE) -C tests2 $@
 	@$(MAKE) -C pp $@
-
