@@ -29,10 +29,36 @@ ST_FUNC int code_reloc(int reloc_type)
 	switch (reloc_type) {
 	case R_LARCH_B16:
 	case R_LARCH_B26:
-		return 1;
-
+	case R_LARCH_PCALA_HI20:
+	case R_LARCH_PCALA_LO12:
+	case R_LARCH_PCALA64_LO20:
+	case R_LARCH_PCALA64_HI12:
 	case R_LARCH_GOT_PC_HI20:
 	case R_LARCH_GOT_PC_LO12:
+		return 1;
+
+	case R_LARCH_NONE:
+	case R_LARCH_32:
+	case R_LARCH_64:
+	case R_LARCH_RELATIVE:
+	case R_LARCH_COPY:
+	case R_LARCH_JUMP_SLOT:
+	case R_LARCH_ADD8:
+	case R_LARCH_ADD16:
+	case R_LARCH_ADD24:
+	case R_LARCH_ADD32:
+	case R_LARCH_ADD64:
+	case R_LARCH_SUB8:
+	case R_LARCH_SUB16:
+	case R_LARCH_SUB24:
+	case R_LARCH_SUB32:
+	case R_LARCH_SUB64:
+	case R_LARCH_32_PCREL:
+	case R_LARCH_64_PCREL:
+	case R_LARCH_RELAX:
+	case R_LARCH_ALIGN:
+	case R_LARCH_ADD6:
+	case R_LARCH_SUB6:
 		return 0;
 	}
 	return -1;
@@ -49,13 +75,16 @@ ST_FUNC int gotplt_entry_type(int reloc_type)
 	case R_LARCH_RELATIVE:
 	case R_LARCH_ADD8:
 	case R_LARCH_ADD16:
+	case R_LARCH_ADD24:
 	case R_LARCH_ADD32:
 	case R_LARCH_ADD64:
 	case R_LARCH_SUB8:
 	case R_LARCH_SUB16:
+	case R_LARCH_SUB24:
 	case R_LARCH_SUB32:
 	case R_LARCH_SUB64:
 	case R_LARCH_32_PCREL:
+	case R_LARCH_64_PCREL:
 	case R_LARCH_RELAX:
 	case R_LARCH_ALIGN:
 	case R_LARCH_JUMP_SLOT:

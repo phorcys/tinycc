@@ -332,7 +332,7 @@ extern long double strtold (const char *__nptr, char **__endptr);
 #  if defined(TCC_MUSL)
 #    define CONFIG_TCC_ELFINTERP "/lib/ld-musl-loongarch64.so.1"
 #  else
-#    define CONFIG_TCC_ELFINTERP "/lib/ld-linux-loongarch-lp64d.so.1"
+#    define CONFIG_TCC_ELFINTERP "/lib64/ld-linux-loongarch-lp64d.so.1"
 #  endif
 # elif !defined(TCC_ARM_EABI)
 #  if defined(TCC_MUSL)

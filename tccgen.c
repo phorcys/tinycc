@@ -1144,6 +1144,30 @@ ST_FUNC void vpush_helper_func(int v)
     vpushsym(&func_old_type, external_helper_sym(v));
 }
 
+/* push a reference to a single-argument helper function with a real prototype.
+   This is required on hard-float targets: old-style function calls treat float
+   arguments as variadic and pass them in integer registers. */
+static void vpush_typed_helper_func1(int v, int ret_t, int arg_t)
+{
+    CType ret_type, arg_type, func_type;
+    Sym *func_proto, *arg;
+
+    ret_type.t = ret_t;
+    ret_type.ref = NULL;
+    arg_type.t = arg_t;
+    arg_type.ref = NULL;
+
+    func_proto = sym_push(SYM_FIELD, &ret_type, 0, 0);
+    func_proto->f.func_call = FUNC_CDECL;
+    func_proto->f.func_type = FUNC_NEW;
+    arg = sym_push(SYM_FIELD, &arg_type, 0, 0);
+    func_proto->next = arg;
+
+    func_type.t = VT_FUNC;
+    func_type.ref = func_proto;
+    vpushsym(&func_type, external_helper_sym(v));
+}
+
 /* Merge symbol attributes.  */
 static void merge_symattr(struct SymAttr *sa, struct SymAttr *sa1)
 {
@@ -3117,13 +3141,13 @@ static void gen_cvt_itof1(int t)
         (VT_LLONG | VT_UNSIGNED)) {
 
         if (t == VT_FLOAT)
-            vpush_helper_func(TOK___floatundisf);
+            vpush_typed_helper_func1(TOK___floatundisf, VT_FLOAT, VT_LLONG | VT_UNSIGNED);
 #if LDOUBLE_SIZE != 8
         else if (t == VT_LDOUBLE)
-            vpush_helper_func(TOK___floatundixf);
+            vpush_typed_helper_func1(TOK___floatundixf, VT_LDOUBLE, VT_LLONG | VT_UNSIGNED);
 #endif
         else
-            vpush_helper_func(TOK___floatundidf);
+            vpush_typed_helper_func1(TOK___floatundidf, VT_DOUBLE, VT_LLONG | VT_UNSIGNED);
         vrott(2);
         gfunc_call(1);
         vpushi(0);
@@ -3145,13 +3169,13 @@ static void gen_cvt_ftoi1(int t)
         /* not handled natively */
         st = vtop->type.t & VT_BTYPE;
         if (st == VT_FLOAT)
-            vpush_helper_func(TOK___fixunssfdi);
+            vpush_typed_helper_func1(TOK___fixunssfdi, VT_LLONG | VT_UNSIGNED, VT_FLOAT);
 #if LDOUBLE_SIZE != 8
         else if (st == VT_LDOUBLE)
-            vpush_helper_func(TOK___fixunsxfdi);
+            vpush_typed_helper_func1(TOK___fixunsxfdi, VT_LLONG | VT_UNSIGNED, VT_LDOUBLE);
 #endif
         else
-            vpush_helper_func(TOK___fixunsdfdi);
+            vpush_typed_helper_func1(TOK___fixunsdfdi, VT_LLONG | VT_UNSIGNED, VT_DOUBLE);
         vrott(2);
         gfunc_call(1);
         vpushi(0);
