@@ -615,6 +615,8 @@ ST_FUNC void gfunc_call(int nb_args)
     }
     stack_size = (stack_size + temp_size + 15) & -16;
 
+    save_regs(nb_args + 1);
+
     if (stack_size) {
         la_sp_adjust(-stack_size);
         for (i = 0; i < nb_args; i++) {
@@ -668,23 +670,24 @@ ST_FUNC void gfunc_call(int nb_args)
     }
 
     for (i = 0; i < nb_args; i++) {
-        vrotb(nb_args - i);
-        for (j = 0; j < ainfo[i].n; ++j) {
-            int kind = ainfo[i].slot[j].kind;
-            int reg = ainfo[i].slot[j].reg;
+        int arg = nb_args - 1 - i;
+        vrotb(i + 1);
+        for (j = 0; j < ainfo[arg].n; ++j) {
+            int kind = ainfo[arg].slot[j].kind;
+            int reg = ainfo[arg].slot[j].reg;
             if (kind == 2)
                 continue;
-            if (ainfo[i].byref) {
-                int temp_off = stack_size - temp_size + ainfo[i].slot[0].off;
+            if (ainfo[arg].byref) {
+                int temp_off = stack_size - temp_size + ainfo[arg].slot[0].off;
                 la_addi_large(ireg(TREG_R(reg)), LA_SP, temp_off);
             } else if ((vtop->type.t & VT_BTYPE) == VT_STRUCT) {
                 la_load_slot(kind == 1 ? TREG_F(reg) : TREG_R(reg), vtop,
-                             ainfo[i].slot[j].src_off, ainfo[i].slot[j].vt);
+                             ainfo[arg].slot[j].src_off, ainfo[arg].slot[j].vt);
             } else {
                 gv(kind == 1 ? RC_F(reg) : RC_R(reg));
             }
         }
-        vrott(nb_args - i);
+        vrott(i + 1);
     }
     vrotb(nb_args + 1);
     save_regs(nb_args + 1);
