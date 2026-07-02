@@ -422,10 +422,17 @@ ST_FUNC void load(int r, SValue *sv)
             la_movimm(rr, sv->c.i);
         }
     } else if (v < VT_CONST) {
-        if (is_freg(r))
-            la_fr((bt == VT_DOUBLE) ? 0x01149800 : 0x01149400, rr, freg(v)); /* fmov */
-        else
-            la_mov(rr, ireg(v));
+        if (is_freg(r)) {
+            if (is_freg(v))
+                la_fr((bt == VT_DOUBLE) ? 0x01149800 : 0x01149400, rr, freg(v)); /* fmov */
+            else
+                o(((bt == VT_DOUBLE) ? 0x0114a800 : 0x0114a400) | rr | (ireg(v) << 5)); /* movgr2fr */
+        } else {
+            if (is_freg(v))
+                o(((bt == VT_DOUBLE) ? 0x0114b800 : 0x0114b400) | rr | (freg(v) << 5)); /* movfr2gr */
+            else
+                la_mov(rr, ireg(v));
+        }
     } else if (v == VT_LOCAL || v == VT_LLOCAL) {
         int off = sv->c.i;
         int base = la_addr_reg(LA_FP, &off);

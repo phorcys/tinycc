@@ -217,7 +217,6 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
 	uint64_t off64;
 	uint32_t off32;
 	int sym_idx = ELFW(R_SYM)(rel->r_info);
-	ElfW(Sym) *sym = &((ElfW(Sym) *)symtab_section->data)[sym_idx];
 
 	switch (type) {
 	case R_LARCH_32:
